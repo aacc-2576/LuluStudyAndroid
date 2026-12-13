@@ -177,7 +177,9 @@
       .range-row { margin-top: 0.75rem; display: flex; align-items: center; justify-content: space-between; }
       .btn-arrow { border-radius: 999px; border: 1px solid var(--border); background: var(--surface); padding: 0.5rem 1rem; font-weight: 800; font-size: 16px; }
       .range-label { font-weight: 700; text-align: center; }
-      .btn-back { margin-top: 0.5rem; font-size: 14px; font-weight: 700; color: var(--accent-deep); padding: 0.25rem 0; min-height: 2rem; }
+      .detail-head { display: flex; align-items: center; gap: 0.75rem; padding-top: 1.5rem; }
+       .btn-back { flex: 0 0 2.5rem; width: 2.5rem; height: 2.5rem; min-height: 2.5rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--accent-deep); font-size: 1.35rem; line-height: 1; font-weight: 700; padding: 0; box-shadow: 0 1px 3px rgba(63,45,32,.06); }
+       .btn-back:active { background: var(--surface-alt); }
       .stat-list { margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
       .stat-card { border: 1px solid var(--border); background: var(--surface); border-radius: 16px; padding: 0.75rem; }
       .stat-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
@@ -437,8 +439,21 @@ render();
 }
 
 function sessionMinutes(s) {
-if (!s.endedAt) return 0;
-return Math.max(0, Math.round((s.endedAt - s.startedAt) / 60000));
+if (!s || s.endedAt == null) return 0;
+var start = Number(s.startedAt), end = Number(s.endedAt);
+if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+var minutes = Math.round((end - start) / 60000);
+return Number.isFinite(minutes) ? Math.max(0, minutes) : 0;
+}
+function slotMinutes(slot) {
+if (!slot) return 0;
+var start = Number(slot.startMin), end = Number(slot.endMin);
+return Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : 0;
+}
+function completionPercent(actual, goal) {
+var a = Number(actual), g = Number(goal);
+if (!Number.isFinite(a) || !Number.isFinite(g) || g <= 0 || a < 0) return null;
+return Math.min(100, Math.round((a / g) * 100));
 }
 
 function sortedSlots() {
@@ -479,8 +494,8 @@ var slots = sortedSlots();
 var finished = DB.sessions.filter(function (s) { return s.date === today && s.endedAt; }).sort(function (a, b) { return b.id - a.id; });
 var slotStats = slots.map(function (slot) {
 var focused = finished.filter(function (r) { return r.slotId === slot.id; }).reduce(function (sum, r) { return sum + sessionMinutes(r); }, 0);
-var len = Math.max(1, slot.endMin - slot.startMin);
-return { slotId: slot.id, focusedMinutes: focused, completionPct: Math.min(100, Math.round((focused / len) * 100)) };
+var len = slotMinutes(slot);
+return { slotId: slot.id, focusedMinutes: focused, completionPct: completionPercent(focused, len) };
 });
 var targetMinutes = finished.filter(function (r) { return r.slotId !== null; }).reduce(function (sum, r) { return sum + sessionMinutes(r); }, 0);
 return { date: today, totalMinutes: finished.reduce(function (sum, r) { return sum + sessionMinutes(r); }, 0), targetMinutes: targetMinutes, sessions: finished, slotStats: slotStats };
@@ -538,20 +553,20 @@ daySlotTotals.set(key, (daySlotTotals.get(key) || 0) + mins);
 }
 });
 var dayList = eachDay(rangeStart, rangeEnd);
-var totalSlotLen = slots.reduce(function (sum, s) { return sum + Math.max(1, s.endMin - s.startMin); }, 0);
+var totalSlotLen = slots.reduce(function (sum, s) { return sum + slotMinutes(s); }, 0);
 var days = dayList.map(function (date) {
 var minutes = dayTotals.get(date) || 0;
 var targetMinutes = dayTargetTotals.get(date) || 0;
-var pct = totalSlotLen > 0 ? Math.min(100, Math.round((targetMinutes / totalSlotLen) * 100)) : null;
+var pct = completionPercent(targetMinutes, totalSlotLen);
 return { date: date, minutes: minutes, targetMinutes: targetMinutes, completionPct: pct };
 });
 var bySlot = slots.map(function (slot) {
-var len = Math.max(1, slot.endMin - slot.startMin), pctSum = 0;
+var len = slotMinutes(slot), pctSum = 0;
 dayList.forEach(function (date) {
 var mins = daySlotTotals.get(date + "|" + slot.id) || 0;
-pctSum += Math.min(100, (mins / len) * 100);
+if (len > 0) pctSum += Math.min(100, (mins / len) * 100);
 });
-return { slotId: slot.id, name: slot.name, startMin: slot.startMin, endMin: slot.endMin, minutes: slotTotals.get(slot.id) || 0, avgCompletionPct: dayList.length ? Math.round(pctSum / dayList.length) : 0, isOutside: false };
+return { slotId: slot.id, name: slot.name, startMin: slot.startMin, endMin: slot.endMin, minutes: slotTotals.get(slot.id) || 0, avgCompletionPct: len > 0 && dayList.length ? Math.round(pctSum / dayList.length) : null, isOutside: false };
 });
 if (outsideMinutes > 0) bySlot.push({ slotId: null, name: "时段外", minutes: outsideMinutes, avgCompletionPct: null, isOutside: true });
 var bySubject = Array.from(subjectTotals.entries()).map(function (e) { return { subjectId: e[0], name: subjectName(e[0]), minutes: e[1] }; })
@@ -768,8 +783,8 @@ var today = { date: data.date, totalMinutes: data.totalMinutes, sessions: data.s
 var slots = sortedSlots();
 var running = runningSession();
 var activeId = activeSubjectId();
-var totalSlotLen = slots.reduce(function (sum, s) { return sum + (s.endMin - s.startMin);}, 0);
-var overallPct = totalSlotLen > 0 ? Math.min(100, Math.round((today.targetMinutes / totalSlotLen) * 100)) : null;
+var totalSlotLen = slots.reduce(function (sum, s) { return sum + slotMinutes(s);}, 0);
+var overallPct = completionPercent(today.targetMinutes, totalSlotLen);
 
 var html = "";
 html += '<header class="page-head">' +
@@ -902,13 +917,14 @@ var date = UI.dailyDetailDate;
 var rows = DB.sessions.filter(function (s) { return s.date === date; }).sort(function (a,b) { return a.startedAt - b.startedAt; });
 var total = 0, target = 0;
 rows.forEach(function (s) {
-var mins = s.endedAt ? sessionMinutes(s) : Math.max(0, Math.floor((Date.now()-s.startedAt)/60000));
+var runningStart = Number(s.startedAt);
+var mins = s.endedAt ? sessionMinutes(s) : (Number.isFinite(runningStart) ? Math.max(0, Math.floor((Date.now()-runningStart)/60000)) : 0);
 total += mins;
 if (s.slotId !== null) target += mins;
 });
-var slotLen = sortedSlots().reduce(function (sum,s) { return sum + Math.max(1,s.endMin-s.startMin); },0);
-var pct = slotLen > 0 ? Math.min(100,Math.round(target/slotLen*100)) : null;
-var html = '<header style="padding-top:1.5rem"><button type="button" class="btn-back" data-action="detail-back">← 返回周 / 月汇总</button><h1 class="page-title">' + esc(dateLabel(date)) + '</h1><p class="small dim">当天学习明细</p></header>';
+var slotLen = sortedSlots().reduce(function (sum,s) { return sum + slotMinutes(s); },0);
+var pct = completionPercent(target, slotLen);
+var html = '<header class="detail-head"><button type="button" class="btn-back" data-action="detail-back" aria-label="返回周 / 月汇总" title="返回周 / 月汇总">←</button><div><h1 class="page-title">' + esc(dateLabel(date)) + '</h1><p class="small dim">当天学习明细</p></div></header>';
 html += '<section class="card section"><div class="stat-top"><span class="dim">总专注时长</span><strong>' + esc(fmtMin(total)) + '</strong></div><div class="stat-top" style="margin-top:0.5rem"><span class="dim">目标完成度</span><strong>' + (pct === null ? "—（暂无目标）" : pct + "%") + '</strong></div><p class="hint">其中时段外 ' + esc(fmtMin(rows.filter(function(s){return s.slotId===null;}).reduce(function(sum,s){return sum+(s.endedAt?sessionMinutes(s):Math.max(0,Math.floor((Date.now()-s.startedAt)/60000)));},0))) + '，不计入目标完成度</p></section>';
 html += '<section class="section"><div class="section-head"><h2 class="h2">当天所有学习记录</h2><span class="small dim">' + rows.length + ' 条</span></div>';
 if (!rows.length) html += '<p class="empty-note">这一天还没有学习记录。</p>';
