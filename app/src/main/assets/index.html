@@ -408,6 +408,34 @@ var ss = String(s).padStart(2, "0");
 return h > 0? h + ":" + mm + ":" + ss: mm + ":" + ss;
 }
 
+
+function dateTimeLocalValue(ms) {
+var d = new Date(ms);
+return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0") + "T" + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+}
+function saveSessionEdit(id) {
+var row = DB.sessions.find(function (s) { return s.id === id; });
+var subjectEl = document.getElementById("edit-session-subject");
+var startEl = document.getElementById("edit-session-start");
+var endEl = document.getElementById("edit-session-end");
+if (!row || !subjectEl || !startEl || !endEl) return;
+var subjectId = Number(subjectEl.value);
+var startedAt = new Date(startEl.value).getTime();
+var endedAt = new Date(endEl.value).getTime();
+if (!DB.subjects.some(function (s) { return s.id === subjectId; })) { alert("请选择有效科目"); return; }
+if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt) || endedAt <= startedAt) { alert("请检查开始和结束时间，结束时间必须晚于开始时间"); return; }
+var mins = localMinutesOf(new Date(startedAt));
+var slot = sortedSlots().find(function (s) { return mins >= s.startMin && mins < s.endMin; });
+row.subjectId = subjectId;
+row.startedAt = startedAt;
+row.endedAt = endedAt;
+row.date = localDateOf(new Date(startedAt));
+row.slotId = slot ? slot.id : null;
+UI.editingSessionId = null;
+UI.notice = "学习记录已更新";
+render();
+}
+
 function sessionMinutes(s) {
 if (!s.endedAt) return 0;
 return Math.max(0, Math.round((s.endedAt - s.startedAt) / 60000));
@@ -868,6 +896,43 @@ html += "</section>";
 return html;
 }
 
+
+function renderDailyDetail() {
+var date = UI.dailyDetailDate;
+var rows = DB.sessions.filter(function (s) { return s.date === date; }).sort(function (a,b) { return a.startedAt - b.startedAt; });
+var total = 0, target = 0;
+rows.forEach(function (s) {
+var mins = s.endedAt ? sessionMinutes(s) : Math.max(0, Math.floor((Date.now()-s.startedAt)/60000));
+total += mins;
+if (s.slotId !== null) target += mins;
+});
+var slotLen = sortedSlots().reduce(function (sum,s) { return sum + Math.max(1,s.endMin-s.startMin); },0);
+var pct = slotLen > 0 ? Math.min(100,Math.round(target/slotLen*100)) : null;
+var html = '<header style="padding-top:1.5rem"><button type="button" class="btn-back" data-action="detail-back">← 返回周 / 月汇总</button><h1 class="page-title">' + esc(dateLabel(date)) + '</h1><p class="small dim">当天学习明细</p></header>';
+html += '<section class="card section"><div class="stat-top"><span class="dim">总专注时长</span><strong>' + esc(fmtMin(total)) + '</strong></div><div class="stat-top" style="margin-top:0.5rem"><span class="dim">目标完成度</span><strong>' + (pct === null ? "—（暂无目标）" : pct + "%") + '</strong></div><p class="hint">其中时段外 ' + esc(fmtMin(rows.filter(function(s){return s.slotId===null;}).reduce(function(sum,s){return sum+(s.endedAt?sessionMinutes(s):Math.max(0,Math.floor((Date.now()-s.startedAt)/60000)));},0))) + '，不计入目标完成度</p></section>';
+html += '<section class="section"><div class="section-head"><h2 class="h2">当天所有学习记录</h2><span class="small dim">' + rows.length + ' 条</span></div>';
+if (!rows.length) html += '<p class="empty-note">这一天还没有学习记录。</p>';
+rows.forEach(function (s) {
+var mins = s.endedAt ? sessionMinutes(s) : Math.max(0,Math.floor((Date.now()-s.startedAt)/60000));
+html += '<article class="card card-mt3">';
+if (UI.editingSessionId === s.id && s.endedAt) {
+html += '<form data-form="session-edit" data-id="' + s.id + '"><label class="form-label" for="edit-session-subject">科目</label><select class="input-box" id="edit-session-subject" style="margin-top:0.25rem">';
+DB.subjects.forEach(function(sub){html += '<option value="' + sub.id + '"' + (sub.id===s.subjectId?' selected':'') + '>' + esc(sub.name) + '</option>';});
+html += '</select><label class="form-label" for="edit-session-start" style="margin-top:0.75rem">开始时间</label><input class="input-box" id="edit-session-start" type="datetime-local" value="' + dateTimeLocalValue(s.startedAt) + '" style="margin-top:0.25rem"><label class="form-label" for="edit-session-end" style="margin-top:0.75rem">结束时间</label><input class="input-box" id="edit-session-end" type="datetime-local" value="' + dateTimeLocalValue(s.endedAt) + '" style="margin-top:0.25rem"><div class="form-actions"><button class="btn-accent" type="submit">保存修改</button><button class="btn-cancel" type="button" data-action="edit-session-cancel">取消</button></div></form>';
+} else {
+html += '<div class="stat-top"><strong>' + esc(subjectName(s.subjectId)) + '</strong><span class="rec-mins">' + esc(fmtMin(mins)) + '</span></div><p class="small dim" style="margin-top:0.25rem">' + esc(slotName(s.slotId)) + ' · ' + esc(fmtTimeOfDay(s.startedAt)) + (s.endedAt ? ' – ' + esc(fmtTimeOfDay(s.endedAt)) : ' · 进行中') + '</p>';
+if (s.slotId === null) html += '<p class="hint">时段外记录：计入总专注时长，不计入目标完成度</p>';
+html += '<div class="slot-actions">';
+if (s.endedAt) html += '<button type="button" class="btn-edit" data-action="edit-session" data-id="' + s.id + '">修改</button>';
+else html += '<span class="hint">正在进行的记录暂不可修改</span>';
+html += '<button type="button" class="btn-del" data-action="detail-del-session" data-id="' + s.id + '">删除</button></div>';
+}
+html += '</article>';
+});
+html += '</section>';
+return html;
+}
+
 function renderSummary() {
 if (!UI.summaryAnchor) UI.summaryAnchor = todayStr();
 var mode = UI.summaryMode;
@@ -914,21 +979,25 @@ html += "</ul></section>";
 
 html += '<section aria-label="按时段统计" class="section"><h2 class="h2">按时段</h2><ul class="stat-list">';
 data.bySlot.forEach(function (s) {
-var fill = s.avgCompletionPct >= 100? "var(--green)": "var(--accent)";
+if (s.isOutside) {
+html += '<li class="stat-card"><div class="stat-top"><span style="font-weight:700">' + esc(s.name) + '</span><span style="font-weight:800">' + esc(fmtMin(s.minutes)) + '</span></div><p class="hint">计入总专注时长，不计入目标完成度</p></li>';
+} else {
+var fill = s.avgCompletionPct >= 100 ? "var(--green)" : "var(--accent)";
 html += '<li class="stat-card"><div class="stat-top"><span style="font-weight:700">' + esc(s.name) +
 '<span class="small dim" style="margin-left:0.5rem;font-weight:400">' + esc(fmtClock(s.startMin)) + " – " + esc(fmtClock(s.endMin)) + "</span></span>" +
 '<span style="font-weight:800">' + esc(fmtMin(s.minutes)) + "</span></div>" +
 '<div class="bar"><div class="bar-fill" style="width:' + s.avgCompletionPct + "%;background:" + fill + '"></div></div>' +
 '<p class="hint">平均每天完成度 ' + s.avgCompletionPct + "%</p></li>";
+}
 });
 html += "</ul></section>";
 
 html += '<section aria-label="每天明细" class="section"><h2 class="h2">每天明细</h2><ul class="rows-card">';
 data.days.forEach(function (d) {
 var isToday = d.date === today;
-html += '<li><span' + (isToday? ' style="font-weight:800;color:var(--accent-deep)"': "") + ">" +
+html += '<li data-action="day-detail" data-date="' + d.date + '" role="button" tabindex="0" style="cursor:pointer"><span' + (isToday? ' style="font-weight:800;color:var(--accent-deep)"': "") + ">" +
 esc(dateLabel(d.date)) + (isToday? "（今天）": "") + "</span>" +
-'<span class="small dim">完成度 ' + d.completionPct + "%</span>" +
+'<span class="small dim">目标完成度 ' + (d.completionPct === null ? "—" : d.completionPct + "%") + '</span>' +
 '<span style="font-weight:800">' + esc(fmtMin(d.minutes)) + "</span></li>";
 });
 html += "</ul></section>";
@@ -952,7 +1021,7 @@ tickTimer = setInterval(update, 1000);
 function render() {
 document.getElementById("tab-today").setAttribute("aria-current", UI.tab === "today"? "page": "false");
 document.getElementById("tab-summary").setAttribute("aria-current", UI.tab === "summary"? "page": "false");
-if (UI.tab === "today") {
+if (UI.dailyDetailDate) { app.innerHTML = renderDailyDetail(); } else if (UI.tab === "today") {
 // 原版打开时会先从服务器读回状态再渲染：
 // 【保存功能 · 已注释】loadState().then(function (state) { renderTodayFrom(state);});
 app.innerHTML = renderToday();
@@ -980,6 +1049,7 @@ if (!form ||!form.getAttribute) return;
 var kind = form.getAttribute("data-form");
 if (kind === "subject") { e.preventDefault(); submitSubject();}
 else if (kind === "slot") { e.preventDefault(); submitSlotForm();}
+else if (kind === "session-edit") { e.preventDefault(); saveSessionEdit(Number(form.getAttribute("data-id")));}
 });
 
 document.addEventListener("click", function (e) {
@@ -990,6 +1060,11 @@ var action = t.getAttribute("data-action");
 var id = t.getAttribute("data-id")? Number(t.getAttribute("data-id")): null;
 switch (action) {
 case "export-backup": exportBackup(); break;
+case "day-detail": UI.dailyDetailDate = t.getAttribute("data-date"); UI.editingSessionId = null; render(); break;
+case "detail-back": UI.dailyDetailDate = null; UI.editingSessionId = null; render(); break;
+case "edit-session": UI.editingSessionId = id; render(); break;
+case "edit-session-cancel": UI.editingSessionId = null; render(); break;
+case "detail-del-session": if (id !== null && confirm("确定删除这条学习记录吗？")) deleteSession(id); break;
 case "import-backup": { var picker = document.getElementById("backup-file"); if (picker) picker.click(); break; }
 case "end": endSession(); break;
 case "start": startSession(); break;
