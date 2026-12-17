@@ -1,18 +1,17 @@
 package com.aacc.studyplan
 
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.ComponentActivity
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
     private lateinit var webView: WebView
 
     @Suppress("SetJavaScriptEnabled")
@@ -31,7 +30,7 @@ class MainActivity : ComponentActivity() {
         webView.settings.loadsImagesAutomatically = true
         webView.webViewClient = WebViewClient()
         webView.webChromeClient = WebChromeClient()
-        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        webView.setDownloadListener(DownloadListener { url, userAgent, _, mimeType, _ ->
             val request = DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
